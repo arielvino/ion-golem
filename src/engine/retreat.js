@@ -1,11 +1,17 @@
 // retreat.js — reflex against being swarmed.
 //
+// When to run and when to stop is decided by a small hand-written network
+// (combat/retreatNet.js): it reads every melee hostile in sight (the 5 nearest, by
+// distance), archers and creepers, health, weapon, armor and how long the bot has run
+// this fight, and gives a retreat score. Running is a budget: the goal is to kill them
+// eventually.
+//
 // Three zombies and two spiders kill a bot with a stone sword that stands its ground:
 // it can hit one at a time while every other one hits it. So when several melee
 // hostiles close in, run for open floor, away from all of them at once. Whatever
 // catches up (spiders outrun a sprinting player) gets turned on and struck, then the
-// run continues. Once at most one is left close, stop: the fight reflexes take them
-// one at a time. While this runs, the fight and eat reflexes stand down.
+// run continues. Once the network says the fight is winnable, turn: the fight reflexes
+// take them one at a time. While this runs, the fight and eat reflexes stand down.
 //
 // The [ACTION:flee] the model asks for is this same run, requested: flee() starts
 // one (or takes over the one already going) that runs from every hostile within
@@ -16,10 +22,6 @@
 const state = require('../core/state')
 const { PASSABLE, HAZARDS } = require('../config/blocks')
 
-const SWARM_RANGE = 8        // hostiles this close count toward a swarm
-const SWARM_COUNT = 3        // this many → retreat; one fewer once HP is low
-const LOW_HP = 10
-const END_COUNT = 1          // retreat ends when at most this many are within SWARM_RANGE
 const MIN_RETREAT_MS = 1500
 const MAX_RETREAT_MS = 20000 // then fight anyway
 const CORNERED_PAUSE_MS = 3000
@@ -29,6 +31,8 @@ const SWING_MS = 650         // sword attack cooldown
 const DIRS = 16
 const FLEE_RANGE = 16        // a requested flee runs from every hostile this close
 const FLEE_MAX_MS = 15000
+const NET_RANGE = 24         // hostiles this close are the network's inputs
+const FIGHT_OVER_MS = 2000   // no hostile in NET_RANGE this long: the fight is over, `ran` resets
 
 function meleeHostiles(bot, range) {
   const { ARCHERS } = require('./rangedDefense')
@@ -118,6 +122,27 @@ function setupRetreat(interruptFn) {
   const bot = state.bot
   const { logEvent, sendChat } = require('../core/utils')
   let ticks = 0, run = null, corneredUntil = 0
+  const net = require('../combat/retreatNet')
+  // Per fight: time run (the network's `ran`), and whether it has turned to fight.
+  let ranMs = 0, lastTick = 0, lastSeen = 0, committed = false
+  const fightOver = () => { ranMs = 0; committed = false }
+  // Every threat the network weighs: melee mobs (creepers apart), archers and creepers.
+  const threats = () => {
+    const pos = bot.entity.position
+    const eye = pos.offset(0, 1.62, 0)
+    const { hasLineOfSight } = require('../perception/vision')
+    const { ARCHERS } = require('./rangedDefense')
+    const { fusing } = require('./creeperDefense')
+    const near = (e) => e !== bot.entity && e.position.distanceTo(pos) < NET_RANGE
+    const melee = meleeHostiles(bot, NET_RANGE).filter(e => e.name !== 'creeper')
+    const archers = Object.values(bot.entities).filter(e => ARCHERS.has(e.name) && near(e))
+      .map(e => ({ entity: e, los: hasLineOfSight(eye, e.position, e.height || 1.8) }))
+    const creepers = Object.values(bot.entities).filter(e => e.name === 'creeper' && near(e))
+      .map(e => ({ entity: e, fusing: fusing(bot, e) }))
+    return { melee, archers, creepers, all: [...melee, ...archers.map(a => a.entity), ...creepers.map(c => c.entity)] }
+  }
+  const decide = (t, running) => net.decide(net.inputs(bot, t.melee, ranMs / 1000, t.archers, t.creepers), running, committed)
+  const why = (d) => `score ${d.score} (${Object.entries(d.concepts).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ')})`
 
   const release = () => {
     try { bot.setControlState('forward', false); bot.setControlState('sprint', false) } catch (e) {}
@@ -160,6 +185,7 @@ function setupRetreat(interruptFn) {
   cancelFlee = () => { if (run && run.requested) end('flee stopped') }
 
   bot.on('death', () => {
+    fightOver()
     if (!run) return
     const done = run.done
     run = null; state.retreating = false
@@ -170,21 +196,28 @@ function setupRetreat(interruptFn) {
     if (!bot.entity || bot.health <= 0) return
     const now = Date.now()
     ticks++
+    if (run && !run.requested && lastTick) ranMs += now - lastTick
+    lastTick = now
 
     if (!run) {
       if (ticks % 5 || now < corneredUntil) return
-      const hs = meleeHostiles(bot, SWARM_RANGE)
-      const need = bot.health <= LOW_HP ? SWARM_COUNT - 1 : SWARM_COUNT
-      if (hs.length < need) return
+      const t = threats()
+      const hs = t.all
+      if (hs.length) lastSeen = now
+      else if (now - lastSeen > FIGHT_OVER_MS) fightOver()
+      if (!hs.length) return
+      const d = decide(t, false)
+      if (!d.retreat) return
       const dir = escapeDir(bot, hs)
       if (!dir) { corneredUntil = now + CORNERED_PAUSE_MS; return }
       begin(hs, dir, false)
-      logEvent(`reflex: swarmed by ${hs.length} (${tally(hs)}) at ${Math.round(bot.health)} HP → retreat`)
-      console.log(`  [RETREAT] ${hs.length} hostiles (${tally(hs)}), HP=${Math.round(bot.health)}`)
+      logEvent(`reflex: ${hs.length} closing in (${tally(hs)}) at ${Math.round(bot.health)} HP → retreat`)
+      console.log(`  [RETREAT] ${hs.length} hostiles (${tally(hs)}), HP=${Math.round(bot.health)}, ran ${(ranMs / 1000).toFixed(1)}s, ${why(d)}`)
       sendChat(`Too many of them (${tally(hs)}), falling back!`)
     }
 
-    const hs = meleeHostiles(bot, SWARM_RANGE)
+    const t = threats()
+    const hs = t.all
     const age = now - run.at
     if (run.requested) {
       // A requested flee: until nothing hostile is within FLEE_RANGE.
@@ -193,7 +226,14 @@ function setupRetreat(interruptFn) {
       if (age > FLEE_MAX_MS) return end('ran long enough')
       if (ticks % 4 === 0) run.dir = (threats.length && escapeDir(bot, threats)) || run.dir
     } else {
-      if (age > MIN_RETREAT_MS && hs.length <= END_COUNT) return end(hs.length ? 'one left' : 'clear')
+      if (!hs.length && age > MIN_RETREAT_MS) return end('clear')
+      if (age > MIN_RETREAT_MS && ticks % 4 === 0) {
+        const d = decide(t, true)
+        if (!d.retreat) {
+          committed = true
+          return end(`turn and fight: ${why(d)}`)
+        }
+      }
       if (age > MAX_RETREAT_MS) return end('ran too long')
       if (ticks % 4 === 0) {
         const dir = escapeDir(bot, hs)
