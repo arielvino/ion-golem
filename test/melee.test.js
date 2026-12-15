@@ -60,3 +60,14 @@ test('held by the close fight: the chase pauses and nothing swings; released, th
   assert.strictEqual(bot.pathfinder.goal.constructor.name, 'GoalFollow')
   assert.strictEqual(melee.held, false)
 })
+
+test('an attack started while held sets no chase goal until released', async () => {
+  const bot = fakeBot()
+  const melee = new Melee(bot)
+  melee.hold()
+  await melee.attack(zombie)
+  assert.strictEqual(melee.target, zombie)
+  assert.strictEqual(bot.pathfinder.goal, null)
+  melee.release()
+  assert.strictEqual(bot.pathfinder.goal.constructor.name, 'GoalFollow')
+})

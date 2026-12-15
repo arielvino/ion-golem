@@ -89,7 +89,8 @@ class Melee {
     this.target = target
     this.timeToNextAttack = 0
     if (!this.target) return
-    this.bot.pathfinder.setGoal(this.followGoal(this.target), true)
+    // Held by the close fight: the chase starts when it lets go (release()).
+    if (!this.held) this.bot.pathfinder.setGoal(this.followGoal(this.target), true)
     this.bot.emit('startedAttacking')
   }
 
