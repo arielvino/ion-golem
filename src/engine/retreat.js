@@ -37,7 +37,10 @@ const FLEE_RANGE = 16        // a requested flee runs from every hostile this cl
 const FLEE_MAX_MS = 15000
 const NET_RANGE = 24         // hostiles this close are the network's inputs
 const FIGHT_OVER_MS = 2000   // no hostile in NET_RANGE this long: the fight is over, `ran` resets
-const CLOSE_RANGE = 4        // a melee hostile this close is the close fight's
+const CLOSE_RANGE = 4        // a melee hostile this close is the close fight's…
+const CLOSE_LEAVE = 5        // …until none is left within this (no flapping at the edge)
+const CLOSE_STUCK_MS = 2500  // no swing for this long (out of reach behind something):
+const CLOSE_YIELD_MS = 3000  // let go, and leave it to the melee chase this long
 const CLOSE_APPROACH = 2.5   // a long-reach mob (spider…) is closed in on to this
 // Short-reach mobs (zombie-like: ~1.4 blocks against our 3) are fought from the edge
 // of reach: step back while closer than BACK_AT, come in again past IN_AT.
@@ -173,7 +176,7 @@ function setupRetreat(interruptFn) {
   // Handing each contact to the melee instead cost 0.9-1.6 s to its first swing
   // (defend, queue, background task, chase), in which a husk lands its hits.
   const { cooldownTicks } = require('../combat/melee')
-  let lastSwingAt = 0, closeTarget = null, closeSwings = 0
+  let lastSwingAt = 0, closeTarget = null, closeSwings = 0, closeSince = 0, yieldUntil = 0
   bot.on('attackedTarget', () => { lastSwingAt = Date.now() })
   const MOVES = ['forward', 'back', 'left', 'right', 'sprint']
   const steer = (on) => { for (const c of MOVES) bot.setControlState(c, c === on) }
@@ -188,14 +191,24 @@ function setupRetreat(interruptFn) {
   const closeFight = (now) => {
     if (state.creeperReflex || state.dragonBreathReflex || bot.melee.blockingExplosion) return standDown('another reflex steers')
     if (!committed && !bot.melee.target && !require('./defendMode').isOn()) return standDown('not fighting')
-    const pos = bot.entity.position
+    // Only from solid ground: taking over mid-jump stops the jump (a chase leaping a
+    // lava gap fell in), and in water or lava the escape reflexes steer.
+    const e = bot.entity
+    if (e.isInLava || e.isInWater) return standDown('in liquid')
+    if (!bot.melee.held && (!e.onGround || now < yieldUntil)) return
+    const pos = e.position
     const dist = (m) => m.position.distanceTo(pos)
-    const near = meleeHostiles(bot, CLOSE_RANGE + 1).filter(h => dist(h) <= CLOSE_RANGE)
+    const near = meleeHostiles(bot, CLOSE_LEAVE + 1).filter(h => dist(h) <= (bot.melee.held ? CLOSE_LEAVE : CLOSE_RANGE))
     if (!near.length) return standDown('none in reach')
+    if (bot.melee.held && now - Math.max(lastSwingAt, closeSince) > CLOSE_STUCK_MS) {
+      yieldUntil = now + CLOSE_YIELD_MS
+      return standDown('no swing lands: the chase goes round')
+    }
     if (!closeTarget || !closeTarget.isValid || !near.includes(closeTarget)) closeTarget = near.reduce((a, b) => dist(b) < dist(a) ? b : a)
     const t = closeTarget, d = dist(t)
     if (!bot.melee.held) {
       bot.melee.hold()
+      closeSince = now
       console.log(`  [CLOSE] fight ${t.name} at ${d.toFixed(1)}m (${near.length} in reach)`)
     }
     bot.lookAt(t.position.offset(0, (t.height || 1.8) * 0.85, 0), true).catch(() => {})
