@@ -137,6 +137,19 @@ function decide(x, running = false, committed = false) {
   }
 }
 
+// Second piece, per mob within reach: which one to hit. Scored one mob at a time:
+//   close   = relu(3.5 − d)    within the bot's reach, nearer is sooner
+//   exposed = relu(2.5 − iso)  iso: that mob's distance to its nearest other mob;
+//                              hitting a mob with another beside it puts the bot in
+//                              that one's reach too
+//   creeper = relu(4 − d − 100·(1 − explodes))   a creeper within 4
+// target score = close − 2·exposed + 3·creeper. The best-scoring mob in reach is the
+// one to hit: a creeper in reach first, before it lights its fuse.
+function targetScore({ d, iso, explodes = false }) {
+  const close = relu(3.5 - d), exposed = relu(2.5 - iso), creeper = relu(4 - d - 100 * (explodes ? 0 : 1))
+  return { score: +(close - 2 * exposed + 3 * creeper).toFixed(2), close: +close.toFixed(1), exposed: +exposed.toFixed(1), creeper: +creeper.toFixed(1) }
+}
+
 // Sword damage per hit, and the other weapons' base damage (attack speed comes from
 // attackSpeeds.json; bare hand is 1 damage at speed 4).
 const DAMAGE = {
@@ -184,4 +197,4 @@ function inputs(bot, mobs, ran = 0, archers = [], creepers = []) {
   }
 }
 
-module.exports = { decide, inputs, vector, weaponUnits, armorPoints, LAYER1, OUT, START, STOP, RESTART, SLOTS }
+module.exports = { decide, targetScore, inputs, vector, weaponUnits, armorPoints, LAYER1, OUT, START, STOP, RESTART, SLOTS }
