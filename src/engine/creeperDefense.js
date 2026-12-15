@@ -93,8 +93,9 @@ function setupCreeperDefense() {
       if (!fusing(bot, c) && d >= SAFE_DIST) return finish('fuse called off')
       bot.melee.blockingExplosion = true
       if (bot.pathfinder.goal) bot.pathfinder.setGoal(null)
-      const { escapeDir } = require('./retreat')
-      const dir = escapeDir(bot, [c]) || { dx: pos.x - c.position.x, dz: pos.z - c.position.z }
+      // Away from the creeper and every melee mob in sight, not straight past them.
+      const { escapeDir, meleeHostiles } = require('./retreat')
+      const dir = escapeDir(bot, [c, ...meleeHostiles(bot, 16).filter(e => e.name !== 'creeper')]) || { dx: pos.x - c.position.x, dz: pos.z - c.position.z }
       bot.look(Math.atan2(-dir.dx, -dir.dz), 0, true).catch(() => {})
       bot.setControlState('forward', true)
       bot.setControlState('sprint', true)
