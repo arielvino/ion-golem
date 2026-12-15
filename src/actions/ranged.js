@@ -330,6 +330,14 @@ function planShot(bot, target, vel, phys) {
   return anyArc ? firstBlock : null
 }
 
+// Whether `weapon` (bow, crossbow, trident) has a clear arc to `mob` right now: the
+// same plan a shot takes, so a mob seen through leaves (see-through for sight, solid
+// for an arrow) has none.
+function hasClearShot(bot, mob, weapon) {
+  const plan = planShot(bot, { entity: mob }, new Vec3(0, 0, 0), WEAPONS[weapon])
+  return !!plan && !plan.blocked
+}
+
 const ammoCount = (bot) => bot.inventory.items().filter(i => ARROWS.includes(i.name)).reduce((n, i) => n + i.count, 0)
 
 // Put the bow down without firing: switching hotbar slots cancels a draw.
@@ -719,4 +727,4 @@ async function doPearl(arg) {
   }
 }
 
-module.exports = { doShoot, doPearl, solvePitches, heightAt, enchantLevel, ammoCount }
+module.exports = { doShoot, doPearl, solvePitches, heightAt, enchantLevel, ammoCount, hasClearShot }
