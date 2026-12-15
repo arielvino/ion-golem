@@ -13,6 +13,10 @@
 // run continues. Once the network says the fight is winnable, turn: the fight reflexes
 // take them one at a time. While this runs, the fight and eat reflexes stand down.
 //
+// The close fight is this reflex's too: a melee mob within reach is fought here (aim,
+// swing on the weapon's cooldown, back-pedal from short-reach mobs) while the melee
+// chase is held; the chase only brings the bot into reach. See closeFight.
+//
 // The [ACTION:flee] the model asks for is this same run, requested: flee() starts
 // one (or takes over the one already going) that runs from every hostile within
 // FLEE_RANGE, not only the melee crowd, and keeps going until none is left that
@@ -33,6 +37,13 @@ const FLEE_RANGE = 16        // a requested flee runs from every hostile this cl
 const FLEE_MAX_MS = 15000
 const NET_RANGE = 24         // hostiles this close are the network's inputs
 const FIGHT_OVER_MS = 2000   // no hostile in NET_RANGE this long: the fight is over, `ran` resets
+const CLOSE_RANGE = 4        // a melee hostile this close is the close fight's
+const CLOSE_APPROACH = 2.5   // a long-reach mob (spider…) is closed in on to this
+// Short-reach mobs (zombie-like: ~1.4 blocks against our 3) are fought from the edge
+// of reach: step back while closer than BACK_AT, come in again past IN_AT.
+const SHORT_REACH = new Set(['zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin'])
+const BACK_AT = 2.8
+const IN_AT = 3.2
 
 function meleeHostiles(bot, range) {
   const { ARCHERS } = require('./rangedDefense')
@@ -62,6 +73,19 @@ function clearance(pos, dx, dz) {
     return k - 1
   }
   return LOOKAHEAD
+}
+
+// Whether the bot can walk 2 blocks along (dx, dz) on known, safe, level floor.
+function roomAlong(pos, dx, dz) {
+  const { dbBlock } = require('../navigation/atomicSteps')
+  const y = Math.floor(pos.y)
+  for (const k of [1, 2]) {
+    const x = Math.floor(pos.x + dx * k), z = Math.floor(pos.z + dz * k)
+    const feet = dbBlock(x, y, z), head = dbBlock(x, y + 1, z), floor = dbBlock(x, y - 1, z)
+    if (feet === null || head === null || floor === null) return false
+    if (!PASSABLE.has(feet) || !PASSABLE.has(head) || PASSABLE.has(floor) || HAZARDS.has(floor)) return false
+  }
+  return true
 }
 
 // Best direction to run from these hostiles: away from all of them (nearer ones
@@ -142,6 +166,53 @@ function setupRetreat(interruptFn) {
     return { melee, archers, creepers, all: [...melee, ...archers.map(a => a.entity), ...creepers.map(c => c.entity)] }
   }
   const decide = (t, running) => net.decide(net.inputs(bot, t.melee, ranMs / 1000, t.archers, t.creepers), running, committed)
+  // The close fight: while not running, a melee hostile within CLOSE_RANGE is fought
+  // here (when the bot defends, is fighting, or has turned to fight): the nearest one,
+  // a swing on the weapon's cooldown, and back-pedalling from short-reach mobs (they
+  // walk into a swing at 3 and never reach their 1.4). The melee is held meanwhile.
+  // Handing each contact to the melee instead cost 0.9-1.6 s to its first swing
+  // (defend, queue, background task, chase), in which a husk lands its hits.
+  const { cooldownTicks } = require('../combat/melee')
+  let lastSwingAt = 0, closeTarget = null, closeSwings = 0
+  bot.on('attackedTarget', () => { lastSwingAt = Date.now() })
+  const MOVES = ['forward', 'back', 'left', 'right', 'sprint']
+  const steer = (on) => { for (const c of MOVES) bot.setControlState(c, c === on) }
+  const standDown = (why) => {
+    if (!bot.melee.held) return
+    steer(null)
+    bot.melee.release()
+    console.log(`  [CLOSE] over: ${why}, ${closeSwings} swings`)
+    closeTarget = null; closeSwings = 0
+  }
+  const cooldownMs = () => cooldownTicks(bot.heldItem?.name ?? '') * 50
+  const closeFight = (now) => {
+    if (state.creeperReflex || state.dragonBreathReflex || bot.melee.blockingExplosion) return standDown('another reflex steers')
+    if (!committed && !bot.melee.target && !require('./defendMode').isOn()) return standDown('not fighting')
+    const pos = bot.entity.position
+    const dist = (m) => m.position.distanceTo(pos)
+    const near = meleeHostiles(bot, CLOSE_RANGE + 1).filter(h => dist(h) <= CLOSE_RANGE)
+    if (!near.length) return standDown('none in reach')
+    if (!closeTarget || !closeTarget.isValid || !near.includes(closeTarget)) closeTarget = near.reduce((a, b) => dist(b) < dist(a) ? b : a)
+    const t = closeTarget, d = dist(t)
+    if (!bot.melee.held) {
+      bot.melee.hold()
+      console.log(`  [CLOSE] fight ${t.name} at ${d.toFixed(1)}m (${near.length} in reach)`)
+    }
+    bot.lookAt(t.position.offset(0, (t.height || 1.8) * 0.85, 0), true).catch(() => {})
+    if (SHORT_REACH.has(t.name)) {
+      if (d < BACK_AT) {
+        // Back, else sideways, else stand: never onto unknown or hazardous floor.
+        const ax = (pos.x - t.position.x) / (d || 1), az = (pos.z - t.position.z) / (d || 1)
+        steer(roomAlong(pos, ax, az) ? 'back' : roomAlong(pos, az, -ax) ? 'left' : roomAlong(pos, -az, ax) ? 'right' : null)
+      } else steer(d > IN_AT ? 'forward' : null)
+    } else steer(d > CLOSE_APPROACH ? 'forward' : null)
+    if (d <= SWING_RANGE && now - lastSwingAt >= cooldownMs()) {
+      bot.attack(t)
+      lastSwingAt = now
+      closeSwings++
+    }
+  }
+
   const why = (d) => `score ${d.score} (${Object.entries(d.concepts).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ')})`
 
   const release = () => {
@@ -160,6 +231,7 @@ function setupRetreat(interruptFn) {
   }
 
   const begin = (hs, dir, requested) => {
+    standDown('retreat')
     // Drops a running attack, keeps the model's turn. Not for a requested run: the
     // flee action asking for it is the running action.
     if (!requested) interruptFn({ keepResponse: true, keepFlee: true })
@@ -186,6 +258,7 @@ function setupRetreat(interruptFn) {
 
   bot.on('death', () => {
     fightOver()
+    standDown('died')
     if (!run) return
     const done = run.done
     run = null; state.retreating = false
@@ -200,6 +273,7 @@ function setupRetreat(interruptFn) {
     lastTick = now
 
     if (!run) {
+      closeFight(now)
       if (ticks % 5 || now < corneredUntil) return
       const t = threats()
       const hs = t.all

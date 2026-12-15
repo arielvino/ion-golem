@@ -74,6 +74,10 @@ class Melee {
     this.knockbackHits = false
     this.spacing = false       // backing off inside keepDistance's near edge
     this.raisedShield = false  // the shield is up because we raised it
+    // Held by the retreat reflex while it fights a mob within reach itself (it steps,
+    // aims and swings: retreat.js closeFight). Meanwhile the melee neither swings nor
+    // steers and its chase is paused; released, the chase resumes.
+    this.held = false
     bot.on('physicsTick', () => this.update())
     bot.on('entityGone', e => { if (e === this.target) this.stop() })
   }
@@ -121,8 +125,27 @@ class Melee {
     })
   }
 
+  /** The retreat reflex takes the close fight: no swings, no steering, chase paused. */
+  hold() {
+    if (this.held) return
+    this.held = true
+    if (this.spacing) this.endSpacing()
+    if (this.critJumpTicks >= 0) { this.bot.setControlState('jump', false); this.critJumpTicks = -1 }
+    this.lowerShield()
+    this.bot.pathfinder.setGoal(null)
+  }
+
+  /** Nothing left in reach: the chase resumes. */
+  release() {
+    if (!this.held) return
+    this.held = false
+    this.wasInRange = false
+    if (this.target) this.bot.pathfinder.setGoal(this.followGoal(this.target), true)
+  }
+
   update() {
     this.checkExplosion()
+    if (this.held) return
     this.checkRange()
     // Stopped mid crit jump: don't leave the jump key down.
     if (!this.target && this.critJumpTicks >= 0) {
