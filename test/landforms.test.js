@@ -112,11 +112,56 @@ test('trees are not ground', () => {
 test('LAND= names each feature with how far, which way and where', () => {
   const b = ground((x) => x < 15 ? 74 : 64)
   const line = require('../src/perception/landforms').formatLand(landforms(b, eye), eye)
-  assert.match(line, /^LAND=\[cliff 10 high facing E, \d+ long: 14m E@14,74,0;/)
+  assert.match(line, /^LAND=\[cliff 10 high facing E, \d+ long, face unseen: 14m E@14,74,0;/)
   assert.match(line, /flat ground y\d+, \d+ blocks/)
 })
 
 test('kelp and seagrass at the surface are water surface, like water', () => {
   const g = groundMap([{ name: 'water', x: 0, y: 63, z: 0 }, { name: 'kelp_plant', x: 1, y: 63, z: 0 }, { name: 'tall_seagrass', x: 2, y: 63, z: 0 }])
   assert.deepStrictEqual(Array.from(g.top), [63, 63, 63])
+})
+
+// A 10-high step facing east at x=14 (top y74, foot y64), its face (x=14, y65..73, under the
+// grass cap at y74) seen as `face(y, z)`.
+function cliffWithFace(face) {
+  const b = ground((x) => x < 15 ? 74 : 64)
+  for (let z = -R; z <= R; z++) for (let y = 65; y <= 73; y++) {
+    const name = face(y, z)
+    if (name) b.push({ name, x: 14, y, z, biome: 'plains' })
+  }
+  return landforms(b, eye).cliffs[0]
+}
+
+test('a cliff face says what it is made of: stone under a grass cap reads as stone, with its ores', () => {
+  const c = cliffWithFace((y, z) => y === 70 && z === 3 ? 'coal_ore' : y > 72 ? 'dirt' : 'andesite')
+  assert.strictEqual(c.face, 'stone')
+  assert.deepStrictEqual(c.ores, ['coal_ore'])
+  const line = require('../src/perception/landforms').formatLand({ cliffs: [c], hills: [], valleys: [], flats: [] }, eye)
+  assert.match(line, /cliff 10 high facing E, \d+ long, face stone with coal_ore: /)
+})
+
+test('a dirt cliff is dirt; a mixed face names its main two', () => {
+  assert.strictEqual(cliffWithFace(() => 'dirt').face, 'dirt')
+  // y65..69 stone (5), y70..73 dirt (4); the grass cap on top is ground, not face
+  assert.strictEqual(cliffWithFace((y) => y < 70 ? 'stone' : 'coarse_dirt').face, 'stone 56%, dirt 44%')
+})
+
+test('a face seen too little is unseen, not guessed from its cap', () => {
+  // Only the top two face blocks seen: 2 of 9 per column
+  assert.strictEqual(cliffWithFace((y) => y >= 72 ? 'stone' : null).face, null)
+  // Half the columns seen in full: half the face, enough. One column in four: not enough.
+  assert.strictEqual(cliffWithFace((y, z) => z % 2 ? 'stone' : null).face, 'stone')
+  assert.strictEqual(cliffWithFace((y, z) => z % 4 === 0 ? 'stone' : null).face, null)
+})
+
+test('a stepped cliff counts the face of every step', () => {
+  // 74 → 69 at x=15, 69 → 64 at x=16: two 5-high steps, stone on both faces
+  const b = ground((x) => x < 15 ? 74 : x < 16 ? 69 : 64)
+  for (let z = -R; z <= R; z++) {
+    for (let y = 70; y <= 73; y++) b.push({ name: 'stone', x: 14, y, z, biome: 'plains' })
+    for (let y = 65; y <= 68; y++) b.push({ name: 'granite', x: 15, y, z, biome: 'plains' })
+  }
+  const c = landforms(b, eye).cliffs[0]
+  assert.strictEqual(c.height, 10)
+  assert.strictEqual(c.face, 'stone')
 })

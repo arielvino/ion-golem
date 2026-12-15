@@ -50,12 +50,15 @@ const compass = (dx, dz) => COMPASS[((Math.round(Math.atan2(dz, dx) / (Math.PI /
 // Ground height per column from seen blocks (water, kelp and seagrass: the water surface); a
 // block only seen through water or ice (sunk) is below a surface the ray crossed in another
 // column, so it is left out.
-// → { x0, z0, w, h, top: Float32Array (NaN = unseen) }
+// names: every seen block by "x,y,z" (ores too), for what a cliff face is made of.
+// → { x0, z0, w, h, top: Float32Array (NaN = unseen), names: Map }
 function groundMap(blocks) {
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity
-  const ground = []
+  const ground = [], names = new Map()
   for (const b of blocks) {
-    if (b.sunk || AIR.has(b.name) || (!WATER.has(b.name) && roleOf(b.name, 'overworld', b.biome) !== 'terrain')) continue
+    if (b.sunk || AIR.has(b.name)) continue
+    names.set(`${b.x},${b.y},${b.z}`, b.name)
+    if (!WATER.has(b.name) && roleOf(b.name, 'overworld', b.biome) !== 'terrain') continue
     ground.push(b)
     if (b.x < x0) x0 = b.x; if (b.x > x1) x1 = b.x; if (b.z < z0) z0 = b.z; if (b.z > z1) z1 = b.z
   }
@@ -65,7 +68,44 @@ function groundMap(blocks) {
     const i = (b.z - z0) * w + (b.x - x0)
     if (!(top[i] >= b.y)) top[i] = b.y
   }
-  return { x0, z0, w, h, top }
+  return { x0, z0, w, h, top, names }
+}
+
+// What a cliff face is made of, from the face cells that were seen. Variants are grouped so the
+// line stays short: a player reads "stone" or "dirt", not andesite vs diorite.
+const MATERIAL = [
+  [/^(grass_block|dirt|coarse_dirt|rooted_dirt|podzol|mycelium|dirt_path|farmland|mud|muddy_mangrove_roots)$/, 'dirt'],
+  [/^(stone|cobblestone|mossy_cobblestone|andesite|diorite|granite|tuff|calcite|deepslate|cobbled_deepslate|smooth_basalt|dripstone_block)$/, 'stone'],
+  [/_ore$/, 'stone'],
+  [/^(sand|red_sand|suspicious_sand)$/, 'sand'],
+  [/sandstone$/, 'sandstone'],
+  [/^(gravel|suspicious_gravel)$/, 'gravel'],
+  [/terracotta$/, 'terracotta'],
+  [/^(snow_block|powder_snow|ice|packed_ice|blue_ice)$/, 'snow/ice'],
+]
+const materialOf = (name) => (MATERIAL.find(([re]) => re.test(name)) || [null, name])[1]
+
+// Face cells → { face: 'stone' | 'stone 70%, dirt 30%' | null (under a third seen), ores: [names] }.
+function faceMaterial(names, cells) {
+  const count = new Map(), ores = new Set()
+  let seen = 0
+  for (const [x, y, z] of cells) {
+    const n = names?.get(`${x},${y},${z}`)
+    if (!n || WATER.has(n)) continue
+    seen++
+    if (n.endsWith('_ore')) ores.add(n)
+    const m = materialOf(n)
+    count.set(m, (count.get(m) || 0) + 1)
+  }
+  // Too little seen to say: from above, only the grass cap of a stone cliff shows.
+  if (seen * 3 < cells.length) return { face: null, ores: [...ores].sort() }
+  const ranked = [...count].sort((a, b) => b[1] - a[1])
+  const pct = (k) => Math.round(100 * k / seen)
+  // One material when it is nearly all of it; the main two otherwise.
+  const face = pct(ranked[0][1]) >= 80 || ranked.length === 1
+    ? ranked[0][0]
+    : ranked.slice(0, 2).map(([m, k]) => `${m} ${pct(k)}%`).join(', ')
+  return { face, ores: [...ores].sort() }
 }
 
 // Geomorphon of every column. → Uint8Array of FORMS indices
@@ -135,14 +175,21 @@ function findCliffs(g, eye) {
     for (const [dx, dz] of DIRS4) {
       const n = next(x, z, dx, dz)
       if (!n || h0 - n[1] < CLIFF_STEP * n[0]) continue
+      // The face: each column down the drop shows its blocks above the next column's top. Not
+      // its own top block: that is the ground cap (grass), seen from anywhere above.
+      const face = [], expose = (k, top, below) => {
+        for (let y = below + 1; y < top; y++) face.push([x0 + x + dx * k, y, z0 + z + dz * k])
+      }
+      expose(0, h0, n[1])
       let at = n[0], foot = n[1]
       while (at <= 16) {
         const m = next(x + dx * at, z + dz * at, dx, dz)
         if (!m || foot - m[1] < 2 * m[0]) break
+        expose(at, foot, m[1])
         at += m[0]; foot = m[1]
       }
       const drop = h0 - foot
-      if (!best || drop > best.drop) best = { drop, dx, dz }
+      if (!best || drop > best.drop) best = { drop, dx, dz, face }
     }
     if (best) edge.set(i, best)
   }
@@ -167,7 +214,8 @@ function findCliffs(g, eye) {
       if (d < nd) { nd = d; near = { x, y: top[i], z } }
     }
     if (height < CLIFF_MIN) continue
-    const c = { kind: 'cliff', height, faces: compass(fx, fz), length: cells.length, at: near, dist: Math.round(nd) }
+    const { face, ores } = faceMaterial(g.names, cells.flatMap(i => edge.get(i).face))
+    const c = { kind: 'cliff', height, faces: compass(fx, fz), length: cells.length, face, ores, at: near, dist: Math.round(nd) }
     Object.defineProperty(c, 'columns', { value: cells.map(i => [x0 + i % w, z0 + Math.floor(i / w)]) })
     out.push(c)
   }
@@ -263,7 +311,7 @@ function formatLand(lf, eye) {
   const where = (f) => `${f.dist}m ${compass(f.at.x + 0.5 - eye.x, f.at.z + 0.5 - eye.z)}@${f.at.x},${f.at.y},${f.at.z}`
   const open = (f) => f.open ? ', far side unseen' : ''
   const parts = [
-    ...lf.cliffs.slice(0, SHOW.cliffs).map(c => `cliff ${c.height} high facing ${c.faces}, ${c.length} long: ${where(c)}`),
+    ...lf.cliffs.slice(0, SHOW.cliffs).map(c => `cliff ${c.height} high facing ${c.faces}, ${c.length} long, face ${c.face ?? 'unseen'}${c.ores?.length ? ` with ${c.ores.join(', ')}` : ''}: ${where(c)}`),
     ...lf.hills.slice(0, SHOW.hills).map(h => `${h.ridge ? `ridge running ${h.ridge}` : 'hill'} top y${h.at.y}, rises ${h.rise}${open(h)}: ${where(h)}`),
     ...lf.valleys.slice(0, SHOW.valleys).map(v => `${v.runs ? `valley running ${v.runs}` : 'basin'} floor y${v.at.y}, ${v.depth} deep${open(v)}: ${where(v)}`),
   ]
