@@ -199,13 +199,13 @@ function setupRetreat(interruptFn) {
       console.log(`  [CLOSE] fight ${t.name} at ${d.toFixed(1)}m (${near.length} in reach)`)
     }
     bot.lookAt(t.position.offset(0, (t.height || 1.8) * 0.85, 0), true).catch(() => {})
-    if (SHORT_REACH.has(t.name)) {
-      if (d < BACK_AT) {
-        // Back, else sideways, else stand: never onto unknown or hazardous floor.
-        const ax = (pos.x - t.position.x) / (d || 1), az = (pos.z - t.position.z) / (d || 1)
-        steer(roomAlong(pos, ax, az) ? 'back' : roomAlong(pos, az, -ax) ? 'left' : roomAlong(pos, -az, ax) ? 'right' : null)
-      } else steer(d > IN_AT ? 'forward' : null)
-    } else steer(d > CLOSE_APPROACH ? 'forward' : null)
+    // Every step only onto known, safe, level floor (a gap or lava between the bot and
+    // the mob: stand and let it come): back, else sideways, else stand.
+    const ax = (pos.x - t.position.x) / (d || 1), az = (pos.z - t.position.z) / (d || 1)
+    const inward = (d > (SHORT_REACH.has(t.name) ? IN_AT : CLOSE_APPROACH)) && roomAlong(pos, -ax, -az)
+    if (SHORT_REACH.has(t.name) && d < BACK_AT) {
+      steer(roomAlong(pos, ax, az) ? 'back' : roomAlong(pos, az, -ax) ? 'left' : roomAlong(pos, -az, ax) ? 'right' : null)
+    } else steer(inward ? 'forward' : null)
     if (d <= SWING_RANGE && now - lastSwingAt >= cooldownMs()) {
       bot.attack(t)
       lastSwingAt = now
