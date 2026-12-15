@@ -634,10 +634,14 @@ async function staircaseStep(tx, ty, tz, ctx = {}) {
 
   const cx = Math.floor(cur.x), cz = Math.floor(cur.z)
 
-  // Check for drops beyond the step in chosen direction (bot momentum can overshoot)
-  // No solid-wall requirement — step placement code handles air steps
-  const beyond = bot.blockAt(new Vec3(cx + stepX * 2, curY, cz + stepZ * 2))
-  const beyondBelow = bot.blockAt(new Vec3(cx + stepX * 2, curY - 1, cz + stepZ * 2))
+  // Climbing: check for a drop beyond the step (bot momentum can overshoot the step
+  // and land past it). The block at curY two ahead is the floor past the step.
+  // Not when descending: there those two cells are the body and head room of the step
+  // after next, so a block placed there gets dug out again two steps later, and it
+  // stops the staircase as a "material change". (Going down an existing staircase, it
+  // filled one per step.)
+  const beyond = needUp && bot.blockAt(new Vec3(cx + stepX * 2, curY, cz + stepZ * 2))
+  const beyondBelow = needUp && bot.blockAt(new Vec3(cx + stepX * 2, curY - 1, cz + stepZ * 2))
   if (beyond && TRANSPARENT.has(beyond.name) && beyondBelow && TRANSPARENT.has(beyondBelow.name)) {
     // Drop beyond step — try to place a safety block
     const placePos = new Vec3(cx + stepX * 2, curY, cz + stepZ * 2)
