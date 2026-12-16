@@ -61,6 +61,8 @@ function setupCreeperDefense() {
     if (!mode) return
     logEvent(`reflex: ${mode.kind === 'block' ? 'blocked with shield' : 'ran from'} ${mode.tag}'s fuse → it killed me`)
     state.creeperReflex = false
+    // The melee waits on this while a fuse is handled: left set, it never swings again.
+    if (bot.melee) bot.melee.blockingExplosion = false
     mode = null
   })
 
