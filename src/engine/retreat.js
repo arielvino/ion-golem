@@ -169,9 +169,22 @@ function setupRetreat(interruptFn) {
     return { melee, archers, creepers, all: [...melee, ...archers.map(a => a.entity), ...creepers.map(c => c.entity)] }
   }
   const decide = (t, running) => net.decide(net.inputs(bot, t.melee, ranMs / 1000, t.archers, t.creepers), running, committed)
+  // Which mob to hit, from the network's per-mob target score (an isolated one before
+  // one with another beside it, a creeper in reach first): the best-scoring within
+  // reach. A switch needs a clear margin (0.5), so it doesn't dither.
+  const isolation = (m, hs) => Math.min(99, ...hs.filter(o => o !== m).map(o => o.position.distanceTo(m.position)))
+  const pickTarget = (current, near) => {
+    const pos = bot.entity.position
+    const hs = meleeHostiles(bot, NET_RANGE)
+    const score = (m) => net.targetScore({ d: m.position.distanceTo(pos), iso: isolation(m, hs), explodes: m.name === 'creeper' }).score
+    const best = near.reduce((a, b) => score(b) > score(a) ? b : a)
+    if (!current || !current.isValid || !near.includes(current)) return best
+    return best !== current && score(best) > score(current) + 0.5 ? best : current
+  }
+
   // The close fight: while not running, a melee hostile within CLOSE_RANGE is fought
-  // here (when the bot defends, is fighting, or has turned to fight): the nearest one,
-  // a swing on the weapon's cooldown, and back-pedalling from short-reach mobs (they
+  // here (when the bot defends, is fighting, or has turned to fight): the best target
+  // by pickTarget, a swing on the weapon's cooldown, and back-pedalling from short-reach mobs (they
   // walk into a swing at 3 and never reach their 1.4). The melee is held meanwhile.
   // Handing each contact to the melee instead cost 0.9-1.6 s to its first swing
   // (defend, queue, background task, chase), in which a husk lands its hits.
@@ -204,7 +217,7 @@ function setupRetreat(interruptFn) {
       yieldUntil = now + CLOSE_YIELD_MS
       return standDown('no swing lands: the chase goes round')
     }
-    if (!closeTarget || !closeTarget.isValid || !near.includes(closeTarget)) closeTarget = near.reduce((a, b) => dist(b) < dist(a) ? b : a)
+    closeTarget = pickTarget(closeTarget, near)
     const t = closeTarget, d = dist(t)
     if (!bot.melee.held) {
       bot.melee.hold()

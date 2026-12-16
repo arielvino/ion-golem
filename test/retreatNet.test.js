@@ -71,3 +71,12 @@ test('weapon units: bare hand 2.5, wooden sword 4, iron sword 6', () => {
   assert.strictEqual(net.weaponUnits({ name: 'wooden_sword' }), 4)
   assert.strictEqual(net.weaponUnits({ name: 'iron_sword' }), 6)
 })
+
+test('target: the mob alone before one with another beside it; a creeper before another mob alike', () => {
+  const alone = net.targetScore({ d: 3, iso: 5 }).score
+  const crowded = net.targetScore({ d: 2.5, iso: 1 }).score
+  assert.ok(alone > crowded, `${alone} vs ${crowded}`)
+  const creeper = net.targetScore({ d: 3, iso: 5, explodes: true }).score
+  assert.ok(creeper > alone, `${creeper} vs ${alone}`)
+  assert.strictEqual(net.targetScore({ d: 6, iso: 9 }).score, 0)
+})
