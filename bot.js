@@ -191,6 +191,7 @@ function enterWorld(bot, info) {
   // The modes load lazily from the world dir; forget any read before it (or from the last world).
   state.defendMode = state.leadMode = state.floatMode = undefined
   state.breakMode = null
+  state.lookout = undefined
   console.log(`  [DATA] world dir: ${dir}`)
   initDB()
   if (switching) {
