@@ -2,7 +2,7 @@
 const state = require('../core/state')
 const { AbortError, isAborted } = require('../core/tick')
 const { c, color } = require('../lib/colors')
-const { logEvent, normalizeItemName, recordFailure } = require('../core/utils')
+const { logEvent, recordFailure } = require('../core/utils')
 const { doFollow, doCome, doFlee, doMount, doDismount, doSail, doGoto, doStaircase, doMove, doTunnel, doTurn, doSwimUp, doEnterPortal } = require('./movement')
 const { doAttack } = require('./combat')
 const { doShoot, doPearl } = require('./ranged')
@@ -22,7 +22,6 @@ const { doUnbury } = require('./unbury')
 const { doCave } = require('./cave')
 const { switchPersonality } = require('../ai/ai')
 const ranges = require('../config/ranges')
-const { entityTag } = require('../perception/entityTag')
 
 // Actions worth logging to event history (skip noisy/trivial ones)
 const LOG_ACTIONS = new Set(['mine', 'craft', 'smelt', 'build', 'place', 'attack', 'shoot', 'pearl', 'eye', 'give', 'equip', 'goto', 'fill', 'require', 'take', 'deposit', 'trade', 'portal'])
@@ -125,56 +124,16 @@ async function executeAction(actionStr, username, opts = {}) {
       case 'inspect': result = await doInspect(target); break
       case 'open': result = await doInspect(target); break
       case 'look': case 'see': {
-        // isSeen: find blocks/entities by name using x-ray (findBlock/nearestEntity),
-        // but only report those with transparent line-of-sight from bot's eyes.
-        const { hasLineOfSight, TRANSPARENT } = require('../perception/vision')
-        const { Vec3 } = require('vec3')
+        // Only what the bot can actually see — no x-ray (perception/lookFor.js).
+        const { lookFor, formatHit } = require('../perception/lookFor')
         const { debugChat } = require('../core/utils')
-        const lookBot = state.bot
-        const lookMcData = require('minecraft-data')(lookBot.version)
-        const normalized = normalizeItemName(target)
-        const eyePos = lookBot.entity.position.offset(0, 1.62, 0)
-        const found = []
-
-        // Search entities
-        for (const e of Object.values(lookBot.entities)) {
-          if (e === lookBot.entity) continue
-          const eName = (e.name || '').toLowerCase()
-          const eUser = (e.username || '').toLowerCase()
-          if (!eName.includes(normalized) && !eUser.includes(normalized)) continue
-          if (!e.position) continue
-          const dist = lookBot.entity.position.distanceTo(e.position)
-          if (dist > ranges.sight.lookEntities) continue
-          const visible = hasLineOfSight(eyePos, e.position, e.height || 1.8)
-          found.push({ name: entityTag(e), type: 'entity', x: Math.floor(e.position.x), y: Math.floor(e.position.y), z: Math.floor(e.position.z), dist: Math.round(dist), visible })
-        }
-
-        // Search blocks: palette-skip scan of loaded chunks (cheap to full range),
-        // then LOS-gate nearest-first with the same multi-face occlusion test the
-        // survey uses (a single center ray self-occludes solid blocks), stopping
-        // once we have enough visible hits.
-        const LOOK_RANGE = ranges.sight.lookBlocks
-        const { scanCandidates, resolveTargets } = require('../perception/chunkScan')
-        const { blockVisible } = require('../perception/visibility')
-        const { blockLabel } = require('../world/blockLabel')
-        // omni (cosHalf -1): "do I see any X anywhere", not just ahead. Exposure-culled.
-        const hits = scanCandidates({ origin: eyePos, cosHalf: -1, maxDistance: LOOK_RANGE, count: 256, idToName: resolveTargets(normalized) })
-        let visibleSoFar = 0
-        for (const h of hits) {
-          if (blockVisible(eyePos, h.x, h.y, h.z)) {
-            found.push({ name: blockLabel(h.name, h.state), type: 'block', x: h.x, y: h.y, z: h.z, dist: Math.round(h.dist), visible: true })
-            if (++visibleSoFar >= ranges.sight.lookReportCap) break
-          }
-        }
-        console.log(`  [look] "${normalized}" scan hits=${hits.length} visible=${visibleSoFar}`)
-
-        // Only report what the bot can actually see — no x-ray
-        const visible = found.filter(f => f.visible)
-        const lookMsg = visible.length === 0
-          ? `look "${target}": I can't see any from here (line of sight only, up to ${LOOK_RANGE} blocks)`
-          : `look "${target}": ${visible.map(f => `${f.name}@${f.x},${f.y},${f.z}(${f.dist}m)`).join(', ')}`
+        const { found, candidates, normalized } = lookFor(state.bot, target)
+        console.log(`  [look] "${normalized}" scan hits=${candidates} visible=${found.length}`)
+        const lookMsg = found.length === 0
+          ? `look "${target}": I can't see any from here (line of sight only, up to ${ranges.sight.lookBlocks} blocks)`
+          : `look "${target}": ${found.map(formatHit).join(', ')}`
         state.lastObservation = { ts: Date.now(), text: lookMsg }
-        debugChat(`[look] ${visible.length === 0 ? `I can't see any "${target}" from here.` : `SEE: ${visible.map(f => `${f.name}@${f.x},${f.y},${f.z}(${f.dist}m)`).join(', ')}`}`)
+        debugChat(`[look] ${found.length === 0 ? `I can't see any "${target}" from here.` : `SEE: ${found.map(formatHit).join(', ')}`}`)
         break
       }
       case 'scan': {
