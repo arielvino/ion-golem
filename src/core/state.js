@@ -76,6 +76,7 @@ module.exports = {
   // High-resolution context views the model asked for with [CTX:...]. Rendered into the
   // NEXT context build and cleared — one-shot, see ai/ctxProviders.js.
   ctxRequests: [],  // [{ name, args }]
-  // Standing lookout: names checked by line of sight every turn, set by [LOOKOUT:...] (engine/lookout.js).
-  lookout: [],
+  // Standing lookout: names checked by line of sight every turn, set by [LOOKOUT:...]
+  // (engine/lookout.js). undefined = not yet loaded from the world dir.
+  lookout: undefined,
 }
