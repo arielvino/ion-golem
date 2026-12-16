@@ -187,6 +187,10 @@ async function handleMessages(batch) {
       console.log(color(c.magenta, `  [CTX] queued ${name}${parts.length > 1 ? ':' + parts.slice(1).join(':') : ''}`) + bad)
     }
 
+    // [LOOKOUT:a,b] — things to look for on every turn (engine/lookout.js); [LOOKOUT:off] drops them.
+    const lookoutTag = rawReply.match(/\[LOOKOUT:([^\]]*)\]/)
+    if (lookoutTag) require('../engine/lookout').set(lookoutTag[1])
+
     // [ASKBREAK:<action>] — ask the players to approve breaking blocks for that action
     // (no-unpermitted-breaking mode). The bot posts the request; only a player's reply grants it.
     for (const m of rawReply.matchAll(/\[ASKBREAK:([^\]]+)\]/g)) require('../engine/breakPermission').requestBreak(m[1])
@@ -301,7 +305,7 @@ async function handleMessages(batch) {
       // Early chat send: before first tag
       if (!chatSent) {
         // A real tag has content after the colon; a bare "[ACTION:]" mentioned in prose isn't one.
-        const tagIdx = fullText.search(/\[(?:ACTION|PLAN|NOTE|MIND|BLUEPRINT|CTX|LOG|ASKBREAK):[^\]\s]/)
+        const tagIdx = fullText.search(/\[(?:ACTION|PLAN|NOTE|MIND|BLUEPRINT|CTX|LOG|ASKBREAK|LOOKOUT):[^\]\s]/)
         if (tagIdx > 0) {
           chatText = fullText.substring(0, tagIdx).trim()
           if (chatText && !/^[.\s…]+$/.test(chatText)) {
@@ -355,6 +359,7 @@ async function handleMessages(batch) {
         .replace(/\s*\[CTX:[^\]]+\]/g, '')
         .replace(/\s*\[MIND:[^\]]*\]/g, '')
         .replace(/\s*\[ASKBREAK:[^\]]+\]/g, '')
+        .replace(/\s*\[LOOKOUT:[^\]]*\]/g, '')
         .replace(/\s*\[BLUEPRINT:[\s\S]*?\]/g, '').trim()
 
       const playerAskedStatus = isPlayerMessage && /agenda|stack|status|what.*doing|task/i.test(message)
