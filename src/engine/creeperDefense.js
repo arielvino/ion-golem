@@ -118,4 +118,4 @@ function setupCreeperDefense() {
   })
 }
 
-module.exports = { setupCreeperDefense, didExplode }
+module.exports = { setupCreeperDefense, didExplode, fusing }
