@@ -4,7 +4,7 @@
 // gave up after a few seconds of free hits.
 const { goals } = require('mineflayer-pathfinder')
 const { entityTag } = require('../perception/entityTag')
-const { enchantLevel, ammoCount } = require('../actions/ranged')
+const { enchantLevel, ammoCount, hasClearShot } = require('../actions/ranged')
 
 // Melee lands within ~3 blocks of the eye; a mob this close is in reach already.
 const CLOSE = 4
@@ -72,6 +72,9 @@ function chooseEngagement(bot, mob) {
   const { hasLineOfSight } = require('../perception/vision')
   const eye = bot.entity.position.offset(0, bot.entity.eyeHeight ?? 1.62, 0)
   if (!hasLineOfSight(eye, mob.position, mob.height || 1.8)) return { action: null, why: 'out of reach on foot and out of sight' }
+  // Seen is not shootable: leaves are see-through but stop an arrow. A shot chosen
+  // through them failed at once and was chosen again on the next scan, forever (#220).
+  if (!hasClearShot(bot, mob, r.weapon)) return { action: null, why: `out of reach on foot, and no clear ${r.weapon} shot` }
   return { action: `shoot:${tag}:${r.weapon}`, why: `out of reach on foot${r.short ? `; short of arrows (${r.short})` : ''}` }
 }
 
