@@ -6,7 +6,7 @@ const { isAborted } = require('../core/tick')
 const { doCome } = require('./movement')
 const { sendChat, debugChat, normalizeItemName, recordFailure, fuzzyMatch, resolvePlayerName, logEvent } = require('../core/utils')
 const { searchContainersFor, saveContainerState, removeContainerState, logGameEvent } = require('../world/memory')
-const { getFurnaceState, saveContainerItems } = require('./containers')
+const { getFurnaceState, saveContainerItems, reportContents, describeFurnace } = require('./containers')
 const { findKnownBlocks, reachKnownBlock } = require('../perception/touch')
 
 async function doDrop(targetName) {
@@ -348,6 +348,7 @@ async function doInspect(target) {
       const furnace = await bot.openFurnace(block)
       const contents = getFurnaceState(furnace)
       saveContainerState(pos.x, pos.y, pos.z, block.name, contents)
+      reportContents(pos, block.name, describeFurnace(contents))
       furnace.close()
       const desc = Object.entries(contents).filter(([,v]) => v).map(([k,v]) => `${k}:${v.count}x${v.name}`).join(', ')
       debugChat(`[${block.name}] ${desc || 'empty'}`)
